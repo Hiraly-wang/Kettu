@@ -8,6 +8,7 @@ export type TurnUndoFileStatus = 'ready' | 'conflict' | 'unsupported'
 
 /** Machine-readable reason why a file cannot be undone cleanly. */
 export type TurnUndoReason =
+  | 'no_pending_change'
   | 'content_mismatch'
   | 'ambiguous_match'
   | 'modified_after_turn'

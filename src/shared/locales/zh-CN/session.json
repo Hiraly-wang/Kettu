@@ -1136,6 +1136,7 @@
     "undone": "已撤销",
     "alreadyUndone": "这一轮的文件改动已撤销",
     "undoBusy": "会话运行中，结束后可撤销",
+    "undoPartial": "部分文件已无未提交的改动，无法撤销整轮更改。",
     "review": "查看对比",
     "reviewRepo": "查看 {{repo}} 的对比",
     "commit": "提交并创建 PR",
@@ -1232,6 +1233,7 @@
     },
     "reasons": {
       "content_mismatch": "当前文件内容与后续编辑存在冲突。",
+      "no_pending_change": "此文件没有可撤销的未提交改动。",
       "ambiguous_match": "文件中有多处相同片段，无法唯一确定撤销位置。",
       "modified_after_turn": "这个新建文件在本轮之后又被编辑过。",
       "file_missing": "这个文件在磁盘上已不存在。",

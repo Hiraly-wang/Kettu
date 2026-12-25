@@ -1188,6 +1188,7 @@
     "undone": "Undone",
     "alreadyUndone": "This turn’s file changes were already undone",
     "undoBusy": "Wait until the session finishes running to undo",
+    "undoPartial": "Undo applies to the whole turn. Some files no longer have pending changes.",
     "review": "View diff",
     "reviewRepo": "View diff in {{repo}}",
     "commit": "Commit and open PR",
@@ -1290,6 +1291,7 @@
     },
     "reasons": {
       "content_mismatch": "Current file content conflicts with later edits.",
+      "no_pending_change": "This file has no uncommitted change that can be undone.",
       "ambiguous_match": "Matching lines appear multiple times and cannot be reversed unambiguously.",
       "modified_after_turn": "This newly created file was edited after the turn.",
       "file_missing": "This file no longer exists on disk.",

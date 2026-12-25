@@ -190,7 +190,7 @@ export function clearChangesCache(): void {
   changesCache.clear()
 }
 
-function loadChanges(
+export function loadChanges(
   projectPath: string,
   cacheKey: string,
   updatedAt: number,

@@ -4816,6 +4816,7 @@ export class SessionManager {
     const additionalRoots = await this.turnUndoAdditionalRoots(live.record)
     try {
       return await previewTurnUndo({
+        git: this.deps.git(),
         workRoot: workDir,
         ...(additionalRoots.length > 0 ? { additionalRoots } : {}),
         entries,
@@ -4870,10 +4871,7 @@ export class SessionManager {
       if (this.isArchived(current.record)) {
         throw new HostError('restricted', t('turnUndo.archived'))
       }
-      const { entries, undoableEntryIds, alreadyUndone } = this.resolveTurnToolEntries(
-        current,
-        toolIds,
-      )
+      const { undoableEntryIds, ...turn } = this.resolveTurnToolEntries(current, toolIds)
       const additionalRoots = await this.turnUndoAdditionalRoots(current.record)
       this.assertIdleForTurnUndo(current, { ignoreTurnUndo: true })
       if (this.isArchived(current.record)) {
@@ -4883,12 +4881,12 @@ export class SessionManager {
       const runTurnUndo = this.deps.applyTurnUndo ?? applyTurnUndo
       try {
         result = await runTurnUndo({
+          ...turn,
+          git: this.deps.git(),
           workRoot: workDir,
           ...(additionalRoots.length > 0 ? { additionalRoots } : {}),
-          entries,
           expectedDigests,
           platform: this.deps.platform,
-          alreadyUndone,
         })
       } catch (error) {
         const code = (error as NodeJS.ErrnoException | undefined)?.code

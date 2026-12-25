@@ -268,7 +268,7 @@ export interface GitServiceApi {
     request: ResolvePullRequestDiscussionRequest,
   ): Promise<{ id: string; resolved: boolean }>
   commit(projectPath: string, oid: string): Promise<CommitDetails>
-  changes(projectPath: string): Promise<ChangedFile[]>
+  changes(projectPath: string, options?: { freshPaths?: boolean }): Promise<ChangedFile[]>
   /**
    * What a commit message for the changed files at `paths` is written from; refuses a path that
    * names no change, as `commitChanges` does.

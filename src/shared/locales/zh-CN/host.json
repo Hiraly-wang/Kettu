@@ -2780,6 +2780,7 @@
     "failed": "切换分支失败：{{reason}}"
   },
   "turnUndo": {
+    "statusUnavailable": "无法核实 Git 状态，请检查仓库后重试。",
     "archived": "请先恢复这个会话，再撤销其中的文件改动",
     "busy": "这个会话正在执行撤销操作，请稍候",
     "noWorkspace": "这个会话的工作目录已不可用",

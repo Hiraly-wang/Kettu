@@ -9,6 +9,7 @@ import { inWholeFile } from './acp/agy-tools'
 import { toolContent } from './acp/mapper'
 import { diffHunks } from './codex/mapper'
 import type { InPlaceHandle } from './files'
+import { emptyStatus } from './git/status'
 import { applyTurnUndo, collectTurnFileOps, previewTurnUndo } from './turn-undo'
 import { tempFolder } from './testing/temp'
 
@@ -50,6 +51,52 @@ async function exists(filePath: string): Promise<boolean> {
 }
 
 describe('turn-undo engine', () => {
+  it('blocks the whole undo if a file was committed after preview without changing its bytes', async () => {
+    const root = await makeWorkspace()
+    const paths = ['a.ts', 'b.ts']
+    const entries = paths.map((file) =>
+      tool({
+        id: file,
+        content: [{ type: 'diff', path: file, oldText: 'old', newText: 'new' }],
+      }),
+    )
+    for (const file of paths) await writeFile(path.join(root, file), 'new')
+    let pending = paths
+    const git = {
+      status: async () => ({
+        ...emptyStatus(root, 1),
+        repo: { root, gitDir: path.join(root, '.git') },
+      }),
+      changes: async () =>
+        pending.map((file) => ({
+          path: file,
+          oldPath: null,
+          status: 'modified' as const,
+          insertions: 1,
+          deletions: 1,
+        })),
+    }
+    const options = { workRoot: root, entries, platform: process.platform, git }
+    const preview = await previewTurnUndo(options)
+    expect(preview.canApply).toBe(true)
+    pending = ['b.ts', 'unrelated.ts']
+    const result = await applyTurnUndo({ ...options, expectedDigests: preview.fileDigests })
+    expect(result).toMatchObject({
+      status: 'conflict',
+      preview: { canApply: false, conflicts: [{ path: 'a.ts', reason: 'no_pending_change' }] },
+    })
+    for (const file of paths) expect(await readFile(path.join(root, file), 'utf8')).toBe('new')
+    pending = []
+    expect((await previewTurnUndo(options)).canApply).toBe(false)
+    const nonGit = { ...git, status: async () => emptyStatus(root, 2) }
+    expect((await previewTurnUndo({ ...options, git: nonGit })).canApply).toBe(true)
+    const stale = {
+      ...git,
+      status: async () => ({ ...emptyStatus(root, 3), stale: true, error: 'stale' }),
+    }
+    await expect(previewTurnUndo({ ...options, git: stale })).rejects.toThrow('stale')
+  })
+
   it('reverts a single-file edit and preserves CRLF line endings', async () => {
     const root = await makeWorkspace()
     const file = path.join(root, 'a.ts')

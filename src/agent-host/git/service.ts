@@ -2658,11 +2658,21 @@ export function createGitService(
       })
     },
 
-    async changes(projectPath) {
+    async changes(projectPath, options) {
       const state = await resolveProject(projectPath)
       const status = await knownStatus(state)
       const active = resolveState(state)
       if (!status.repo) return []
+      // A commit can leave every byte on disk unchanged. Undo must check the index and HEAD
+      // again even when the watcher's last snapshot is still fresh.
+      if (options?.freshPaths) {
+        return (
+          await readChanges(exec, active.projectPath, status.head.oid === null, {
+            limit: null,
+            lineCounts: false,
+          })
+        ).files
+      }
       const { seq, fingerprint, refsEpoch, worktreeEpoch } = active
       const cached = active.changesCache
       if (

@@ -4,6 +4,8 @@ import type { GitStatus, RepositorySummary } from '@shared/git'
 import {
   buildGitStatusHints,
   groupTurnChanges,
+  pendingTurnPaths,
+  turnUndoScope,
   resolveFileOpenTarget,
   resolveTurnChangeGroupActions,
   type TurnChangeRef,
@@ -82,6 +84,59 @@ describe('buildGitStatusHints', () => {
 })
 
 describe('pure Git repository scenarios', () => {
+  it('checks each worktree separately, preserving Git casing and excluding conflicts', () => {
+    const projectPath = 'C:/task'
+    const roots = ['C:/task/app', 'C:/task/lib']
+    const { groups } = groupTurnChanges({
+      projectPath,
+      changes: roots.map((root) => ({ path: root + '/README.md' })),
+      repositories: roots.map((path) => ({ path, name: path, source: 'discovered', git: true })),
+    })
+    const [app, lib] = groups
+    const pending = new Map<string, Map<string, string>>()
+    expect(turnUndoScope(groups, pending)).toBe('none')
+    const file = { path: 'Readme.md', oldPath: null, insertions: 0, deletions: 0 }
+    pending.set(app!.key, pendingTurnPaths(app!.gitRoot!, [{ ...file, status: 'conflicted' }]))
+    pending.set(lib!.key, new Map())
+    expect(turnUndoScope(groups, pending)).toBe('none')
+    pending.set(app!.key, pendingTurnPaths(app!.gitRoot!, [{ ...file, status: 'untracked' }]))
+    expect(turnUndoScope(groups, pending)).toBe('partial')
+    expect(
+      resolveTurnChangeGroupActions({
+        group: app!,
+        projectPath,
+        pending: pending.get(app!.key)!,
+        grouped: true,
+      }).commit,
+    ).toEqual({ only: ['Readme.md'], repoRoot: roots[0] })
+    pending.set(lib!.key, pendingTurnPaths(lib!.gitRoot!, [{ ...file, status: 'deleted' }]))
+    expect(turnUndoScope(groups, pending)).toBe('all')
+  })
+
+  it('restricts turn writes to pending paths but keeps the recorded files for review', () => {
+    const projectPath = '/repo'
+    const { groups } = groupTurnChanges({
+      changes: [{ path: 'a.ts' }, { path: 'b.ts' }],
+      projectPath,
+      gitStatuses: { [projectPath]: makeStatus(projectPath, projectPath) },
+    })
+    const group = groups[0]!
+    const resolve = (pending: ReadonlyMap<string, string> | null) =>
+      resolveTurnChangeGroupActions({ group, projectPath, pending })
+    expect(resolve(new Map()).commit).toBeNull()
+    expect(resolve(null).commit).toBeNull()
+    expect(resolve(new Map([['other.ts', 'other.ts']])).commit).toBeNull()
+    const partial = resolve(
+      new Map([
+        ['b.ts', 'b.ts'],
+        ['other.ts', 'other.ts'],
+      ]),
+    )
+    expect(partial.commit?.only).toEqual(['b.ts'])
+    expect(partial.primary).toMatchObject({ kind: 'diff', path: 'a.ts' })
+    expect(resolve(new Map([['b.ts', 'renamed.ts']])).commit?.only).toEqual(['renamed.ts'])
+  })
+
   it('keeps Git Diff review and Commit actions for a single-root Git repository', () => {
     const projectPath = '/work/kettu'
     const changes: TurnChangeRef[] = [

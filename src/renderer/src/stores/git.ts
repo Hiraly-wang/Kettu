@@ -39,6 +39,7 @@ import type { SwitchBranchOptions } from '@shared/git-switch'
 import { errorCode, errorMessage, host, hostAt } from '@renderer/lib/host'
 import { i18n } from '@renderer/lib/i18n'
 import { KeepTrying, timedOut } from '@renderer/lib/keep-trying'
+import { gitWatchPaths } from './git-watch-paths'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { useProjectsStore } from './projects'
 import {
@@ -521,15 +522,15 @@ export function receiveCurrentPr(projectPath: string, pr: PullRequest | null): v
   if (pr) receivePullRequest(pr, pr.url, hostOfPath(projectPath))
 }
 
-// The projects a pane in view shows, which keep their repository live.
+// The repositories kept live by visible panes and turn cards.
 let livePaths: string[] = []
 // Reading a project's status is also what has its host watch it.
 const watches = new KeepTrying()
 const referencesKey = (hostId: string | null): string => `references:${gitHostKey(hostId)}`
 
-/** Keeps each shown project's repository live, and lets go of one no pane shows. */
-export function showProjects(paths: readonly string[]): void {
-  const next = [...new Set(paths)]
+export const { showProjects, watchTurnRepositories } = gitWatchPaths(syncShownProjects)
+
+function syncShownProjects(next: string[]): void {
   if (next.length === livePaths.length && next.every((path, i) => path === livePaths[i])) return
   const previous = livePaths
   livePaths = next
@@ -593,7 +594,7 @@ export function refreshShownProject(): void {
 export function rewatchGit(hostId: string | null = null): void {
   const paths = livePaths
   livePaths = paths.filter((path) => hostOfPath(path) !== hostId)
-  showProjects(paths)
+  syncShownProjects(paths)
   syncReferences(true, hostId)
 }
 

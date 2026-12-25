@@ -3,7 +3,7 @@
 // non-Git directories and folders to safe Files-panel preview actions.
 
 import type { ProjectRepository } from '@shared/agent-host'
-import type { GitStatus, RepositorySummary } from '@shared/git'
+import type { ChangedFile, GitStatus, RepositorySummary } from '@shared/git'
 import { normalizeWindowsUrlPathname } from '@shared/windows-path'
 
 const HOST_PREFIX = 'kettu-host:'
@@ -117,6 +117,8 @@ export interface ResolveTurnChangeGroupActionsInput<T extends TurnChangeRef = Tu
   projectGitRoot?: string | null
   /** Whether commit is permitted for the given repository root. Defaults to `true`. */
   canCommitRepo?: (repoRoot: string) => boolean
+  /** Live path index for the card. Null while unknown, omitted for capability-only callers. */
+  pending?: ReadonlyMap<string, string> | null
   /** Determines whether a changed file is currently deleted. Defaults to `Boolean(change.deleted)`. */
   isDeleted?: (change: T, gitRoot: string | null) => boolean
   /** When `true`, `commit.repoRoot` is always populated so the Git pane targets that group's repo. */
@@ -166,6 +168,49 @@ function normalizePathKey(value: string): string {
   }
   const normalized = windows ? slashed.toLowerCase() : slashed
   return `${hostId ?? ''}\0${normalized}`
+}
+
+function pendingKey(root: string, path: string): string {
+  const raw = stripHost(root)
+  return raw.includes('\\') || WINDOWS_DRIVE.test(raw) ? path.toLowerCase() : path
+}
+
+/** Keep Git's spelling for the commit pane, including the destination of a staged rename. */
+export function pendingTurnPaths(root: string, files: readonly ChangedFile[]): Map<string, string> {
+  const paths = new Map<string, string>()
+  for (const file of files) {
+    if (file.status === 'conflicted') continue
+    if (file.status === 'renamed' && file.oldPath) {
+      paths.set(pendingKey(root, file.oldPath), file.path)
+    }
+    paths.set(pendingKey(root, file.path), file.path)
+  }
+  return paths
+}
+
+/** Undo is atomic across all groups, even if several files came from one tool call. */
+export function turnUndoScope(
+  groups: readonly TurnChangeRepoGroup[],
+  pending: ReadonlyMap<string, ReadonlyMap<string, string>>,
+): 'none' | 'partial' | 'all' {
+  let ready = false
+  let blocked = false
+  for (const group of groups) {
+    if (!group.gitRoot) {
+      ready = true
+      continue
+    }
+    const paths = pending.get(group.key)
+    if (!paths) return 'none'
+    for (const { repoRelativePath } of group.items) {
+      if (repoRelativePath === null) return 'none'
+      const key = pendingKey(group.gitRoot, repoRelativePath)
+      const target = paths.get(key)
+      if (target && pendingKey(group.gitRoot, target) === key) ready = true
+      else blocked = true
+    }
+  }
+  return !ready ? 'none' : blocked ? 'partial' : 'all'
 }
 
 function sameQualifiedPath(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -547,6 +592,7 @@ export function resolveTurnChangeGroupActions<T extends TurnChangeRef>({
   projectPath,
   projectGitRoot = null,
   canCommitRepo,
+  pending,
   isDeleted = (change) => Boolean(change.deleted),
   grouped = false,
 }: ResolveTurnChangeGroupActionsInput<T>): TurnChangeGroupActions {
@@ -586,9 +632,14 @@ export function resolveTurnChangeGroupActions<T extends TurnChangeRef>({
     const seen = new Set<string>()
     const only: string[] = []
     for (const item of group.items) {
-      if (item.repoRelativePath === null || seen.has(item.repoRelativePath)) continue
-      seen.add(item.repoRelativePath)
-      only.push(item.repoRelativePath)
+      if (item.repoRelativePath === null) continue
+      const path =
+        pending === undefined
+          ? item.repoRelativePath
+          : pending?.get(pendingKey(group.gitRoot, item.repoRelativePath))
+      if (!path || seen.has(path)) continue
+      seen.add(path)
+      only.push(path)
     }
     if (only.length > 0) {
       const commitRepoRoot = grouped ? targetRepoRoot : externalRepoPath

@@ -2801,6 +2801,7 @@
     "failed": "Could not switch branches: {{reason}}"
   },
   "turnUndo": {
+    "statusUnavailable": "Could not verify Git status. Check the repository and try again.",
     "archived": "Restore the session to undo its file changes",
     "busy": "Another undo is already running for this session",
     "noWorkspace": "This session's working folder is no longer available",

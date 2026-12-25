@@ -16,6 +16,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { ProjectRepository } from '@shared/agent-host'
+import { turnUndoScope } from '@shared/turn-change-actions'
 import { planCommitActions, type CommitAction } from '@shared/git-commit'
 import {
   isDiffContentItem,
@@ -93,6 +94,7 @@ import { changeRowMenuModel, isChangeDeleted, type ChangeRowMenuModel } from './
 import { DiffBlock } from './diff-block'
 import { PANEL } from './helpers'
 import { ThemedChanges } from './themed-changes'
+import { useTurnPaths } from './use-turn-paths'
 import { cachedStats, diffsSettled, useDiffStats } from './use-diff-stats'
 import { rowGlide } from '@renderer/lib/row-glide'
 
@@ -191,6 +193,9 @@ export const ChangesCard = memo(function ChangesCard({
   const ordered = useMemo(() => (counted ? byChangedLines(changes) : changes), [changes, counted])
   const [allShown, setAllShown] = useState(false)
   const [cardOpen, setCardOpen] = useState(true)
+  const [openFiles, setOpenFiles] = useState<Record<string, boolean>>({})
+  const setFileOpen = (path: string, open: boolean): void =>
+    setOpenFiles((previous) => ({ ...previous, [path]: open }))
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [undoOpen, setUndoOpen] = useState(false)
@@ -342,18 +347,24 @@ export const ChangesCard = memo(function ChangesCard({
     [ordered, projectPath, sessionFolders, projectRepositories, repoSummaries, statusHints],
   )
   const orderedPaths = useMemo(() => ordered.map((change) => change.path), [ordered])
+  const { pending, verified } = useTurnPaths(projectPath, grouping.groups, liveStatuses)
+  const scope = verified ? turnUndoScope(grouping.groups, pending) : 'none'
+  const showUndo = !botWork && scope !== 'none'
   const undone = undoneLocally || undoneFromEntries
   const busy =
     sessionStatus === 'running' ||
     sessionStatus === 'awaiting_permission' ||
     sessionStatus === 'starting'
   if (changes.length === 0) return null
+  const undoDisabled = busy || undone || scope !== 'all'
   const undoLabel = undone ? t('changes.undone') : t('changes.undo')
   const undoTitle = undone
     ? t('changes.alreadyUndone')
     : busy
       ? t('changes.undoBusy')
-      : t('changes.undo')
+      : scope === 'partial'
+        ? t('changes.undoPartial')
+        : t('changes.undo')
 
   const deletedOf = (change: TurnChange, repoRoot: string | null = root): boolean =>
     isChangeDeleted({
@@ -374,8 +385,15 @@ export const ChangesCard = memo(function ChangesCard({
 
   const cardToggleLabel = cardOpen ? t('changes.collapseCard') : t('changes.expandCard')
 
-  const runPrimaryAction = (action: TurnChangePrimaryAction): void => {
+  const runPrimaryAction = (action: TurnChangePrimaryAction, group: TurnChangeRepoGroup): void => {
     if (action.kind === 'diff') {
+      // The working-tree diff can be empty after a commit. Reveal the recorded diff instead.
+      if (turnUndoScope([group], pending) !== 'all') {
+        setCardOpen(true)
+        setCollapsedGroups((prev) => ({ ...prev, [group.key]: false }))
+        setFileOpen(group.items[0]!.change.path, true)
+        return
+      }
       openDiff(
         projectPath,
         {
@@ -416,6 +434,20 @@ export const ChangesCard = memo(function ChangesCard({
       />
     </PartBoundary>
   )
+  const undoButton = showUndo && (
+    <Button
+      variant="outline"
+      className="ks-btn disabled:pointer-events-auto"
+      disabled={undoDisabled}
+      aria-label={undoLabel}
+      title={undoTitle}
+      data-changes-undo=""
+      onClick={() => setUndoOpen(true)}
+    >
+      <Icon icon={Undo02Icon} size={14} />
+      <span className="ks-btn__label">{undoLabel}</span>
+    </Button>
+  )
   // What a theme's card has in either layout.
   const drawn = {
     files: changes.length,
@@ -423,12 +455,12 @@ export const ChangesCard = memo(function ChangesCard({
     undone,
     open: cardOpen,
     onToggle: () => setCardOpen((open) => !open),
-    undo: botWork
+    undo: !showUndo
       ? null
       : {
           label: undoLabel,
           tip: undoTitle,
-          disabled: busy || undone,
+          disabled: undoDisabled,
           onPress: () => setUndoOpen(true),
         },
     listRef: glideFiles,
@@ -444,6 +476,7 @@ export const ChangesCard = memo(function ChangesCard({
           const groupCollapsed = collapsedGroups[group.key] === true
           const actions = resolveTurnChangeGroupActions({
             group,
+            pending: pending.get(group.key) ?? null,
             projectPath,
             projectGitRoot: root,
             canCommitRepo,
@@ -468,7 +501,9 @@ export const ChangesCard = memo(function ChangesCard({
               }
               primaryAction={actions.primary}
               commitAction={actions.commit}
-              onPrimaryAction={runPrimaryAction}
+              onPrimaryAction={(action) => runPrimaryAction(action, group)}
+              openFiles={openFiles}
+              setFileOpen={setFileOpen}
               onCommitAction={runCommitAction}
               deletedOf={deletedOf}
               page={page}
@@ -510,22 +545,7 @@ export const ChangesCard = memo(function ChangesCard({
             {totals && <LineCounts insertions={totals.insertions} deletions={totals.deletions} />}
             {undone && <span className="ks-changes__undone">{t('changes.undone')}</span>}
           </button>
-          {!botWork && (
-            <span className="ks-changes__actions">
-              <Button
-                variant="outline"
-                className="ks-btn"
-                disabled={busy || undone}
-                aria-label={undoLabel}
-                title={undoTitle}
-                data-changes-undo=""
-                onClick={() => setUndoOpen(true)}
-              >
-                <Icon icon={Undo02Icon} size={14} />
-                <span className="ks-btn__label">{undoLabel}</span>
-              </Button>
-            </span>
-          )}
+          {undoButton && <span className="ks-changes__actions">{undoButton}</span>}
         </div>
 
         <Collapsible open={cardOpen}>
@@ -552,6 +572,7 @@ export const ChangesCard = memo(function ChangesCard({
   const singleGroup = grouping.groups[0]!
   const singleActions = resolveTurnChangeGroupActions({
     group: singleGroup,
+    pending: pending.get(singleGroup.key) ?? null,
     projectPath,
     projectGitRoot: root,
     canCommitRepo,
@@ -569,6 +590,8 @@ export const ChangesCard = memo(function ChangesCard({
           key={change.path}
           sessionId={sessionId}
           change={change}
+          open={openFiles[change.path] === true}
+          onOpenChange={(open) => setFileOpen(change.path, open)}
           projectPath={projectPath}
           panelProjectPath={projectPath}
           groupRoot={singleGroup.repoRoot}
@@ -623,20 +646,7 @@ export const ChangesCard = memo(function ChangesCard({
           {undone && <span className="ks-changes__undone">{t('changes.undone')}</span>}
         </button>
         <span className="ks-changes__actions">
-          {!botWork && (
-            <Button
-              variant="outline"
-              className="ks-btn"
-              disabled={busy || undone}
-              aria-label={undoLabel}
-              title={undoTitle}
-              data-changes-undo=""
-              onClick={() => setUndoOpen(true)}
-            >
-              <Icon icon={Undo02Icon} size={14} />
-              <span className="ks-btn__label">{undoLabel}</span>
-            </Button>
-          )}
+          {undoButton}
           {primaryAction && (
             <Button
               variant="outline"
@@ -645,7 +655,7 @@ export const ChangesCard = memo(function ChangesCard({
                 primaryAction.kind === 'diff' ? t('changes.review') : t('changes.openInFiles')
               }
               title={primaryAction.kind === 'diff' ? t('changes.review') : t('changes.openInFiles')}
-              onClick={() => runPrimaryAction(primaryAction)}
+              onClick={() => runPrimaryAction(primaryAction, singleGroup)}
             >
               <Icon icon={primaryAction.kind === 'diff' ? ViewIcon : File01Icon} size={14} />
               <span className="ks-btn__label">
@@ -679,7 +689,7 @@ export const ChangesCard = memo(function ChangesCard({
       review={
         primaryAction && {
           label: reviewLabel,
-          onPress: () => runPrimaryAction(primaryAction),
+          onPress: () => runPrimaryAction(primaryAction, singleGroup),
         }
       }
       commitRepoPath={singleCommitRepo}
@@ -783,6 +793,8 @@ function CardCommitButton({
 
 function ChangeGroupSection({
   group,
+  openFiles,
+  setFileOpen,
   sessionId,
   projectPath,
   settled,
@@ -799,6 +811,8 @@ function ChangeGroupSection({
   page,
 }: {
   group: TurnChangeRepoGroup
+  openFiles: Record<string, boolean>
+  setFileOpen: (path: string, open: boolean) => void
   sessionId: string
   projectPath: string
   settled: boolean
@@ -917,6 +931,8 @@ function ChangeGroupSection({
                 key={item.change.path}
                 sessionId={sessionId}
                 change={item.change}
+                open={openFiles[item.change.path] === true}
+                onOpenChange={(open) => setFileOpen(item.change.path, open)}
                 projectPath={rowProjectPath}
                 panelProjectPath={projectPath}
                 groupRoot={group.repoRoot}
@@ -956,6 +972,8 @@ function ChangeGroupSection({
 function ChangeRow({
   sessionId,
   change,
+  open,
+  onOpenChange,
   projectPath,
   panelProjectPath,
   groupRoot,
@@ -969,6 +987,8 @@ function ChangeRow({
 }: {
   sessionId: string
   change: TurnChange
+  open: boolean
+  onOpenChange: (open: boolean) => void
   projectPath: string
   panelProjectPath: string
   groupRoot: string | null
@@ -981,7 +1001,6 @@ function ChangeRow({
   pages: boolean
 }) {
   const { t } = useTranslation(['files', 'common'])
-  const [open, setOpen] = useState(false)
   const [loadError, setLoadError] = useState<{ attempt: number; message: string } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const needsFull = change.diffs.some((diff) => diff.type === 'digest')
@@ -1052,7 +1071,7 @@ function ChangeRow({
     trigger
   )
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
+    <Collapsible open={open} onOpenChange={onOpenChange}>
       <ContextMenu>
         <ContextMenuTrigger render={row} />
         <ChangeRowMenu

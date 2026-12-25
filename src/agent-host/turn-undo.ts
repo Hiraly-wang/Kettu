@@ -31,6 +31,8 @@ import type {
   TurnUndoRootSummary,
 } from '@shared/turn-undo'
 import { preserveFileMode, writeHandleInPlace, type InPlaceHandle } from './files'
+import type { GitServiceApi } from './git/api'
+import { t } from './i18n'
 import { folderName, isAbsolutePath, pathKey } from './paths'
 
 const BINARY_PROBE_BYTES = 8_000
@@ -892,7 +894,28 @@ function combinedFingerprint(digests: readonly TurnUndoFileDigest[]): string {
   return sha256Hex(JSON.stringify(sorted))
 }
 
+type UndoGit = Pick<GitServiceApi, 'status' | 'changes'>
+
+async function pendingFiles(
+  git: UndoGit,
+  root: string,
+  platform: Platform,
+): Promise<Set<string> | null> {
+  const status = await git.status(root)
+  if (status.stale) throw new Error(status.error ?? t('turnUndo.statusUnavailable'))
+  if (!status.repo) return null
+  const files = await git.changes(root, { freshPaths: true })
+  const pending = new Set<string>()
+  for (const file of files) {
+    if (file.status !== 'conflicted') {
+      pending.add(pathKey(path.resolve(status.repo.root, file.path), platform))
+    }
+  }
+  return pending
+}
+
 async function buildPlan(options: {
+  git?: UndoGit | null
   workRoot: string
   additionalRoots?: readonly string[]
   entries: readonly ToolEntry[]
@@ -918,6 +941,7 @@ async function buildPlan(options: {
   const conflicts: TurnUndoConflict[] = []
   const writes: PlannedWrite[] = []
   const rootStats = new Map<string, TurnUndoRootSummary>()
+  const pendingByRoot = new Map<string, Set<string> | null>()
 
   const recordRootStat = (root: LogicalRoot | null, hasConflict: boolean): void => {
     if (!multiRoot || !root) return
@@ -1040,7 +1064,24 @@ async function buildPlan(options: {
       continue
     }
 
-    const reversed = reverseFileOps({ exists: disk.exists, text: disk.textLf }, item.ops)
+    let reversed = reverseFileOps({ exists: disk.exists, text: disk.textLf }, item.ops)
+    if (reversed.ok && options.git) {
+      if (!pendingByRoot.has(matchedRealRoot)) {
+        pendingByRoot.set(
+          matchedRealRoot,
+          await pendingFiles(options.git, matchedRealRoot, platform),
+        )
+      }
+      const pending = pendingByRoot.get(matchedRealRoot)
+      if (pending && !pending.has(pathKey(checked.targetPath, platform))) {
+        reversed = {
+          ok: false,
+          action: reversed.action,
+          status: 'conflict',
+          reason: 'no_pending_change',
+        }
+      }
+    }
     if (!reversed.ok) {
       affectedFiles.push({
         path: item.path,
@@ -1115,6 +1156,7 @@ async function buildPlan(options: {
 
 /** Computes a read-only preview and current disk fingerprints for undoing one turn. */
 export async function previewTurnUndo(options: {
+  git?: UndoGit | null
   workRoot: string
   additionalRoots?: readonly string[]
   entries: readonly ToolEntry[]
@@ -1123,6 +1165,7 @@ export async function previewTurnUndo(options: {
   maxBytes?: number
 }): Promise<TurnUndoPreview> {
   const plan = await buildPlan({
+    git: options.git,
     workRoot: options.workRoot,
     ...(options.additionalRoots ? { additionalRoots: options.additionalRoots } : {}),
     entries: options.entries,
@@ -1376,6 +1419,7 @@ async function rollbackApplied(
  * returns `stale` / `conflict` with zero bytes written.
  */
 export async function applyTurnUndo(options: {
+  git?: UndoGit | null
   workRoot: string
   additionalRoots?: readonly string[]
   entries: readonly ToolEntry[]
@@ -1391,6 +1435,7 @@ export async function applyTurnUndo(options: {
   const { workRoot, additionalRoots, entries, expectedDigests, platform } = options
   const maxBytes = options.maxBytes ?? FILE_READ_LIMIT
   const buildPlanOptions = {
+    git: options.git,
     workRoot,
     ...(additionalRoots ? { additionalRoots } : {}),
     entries,
