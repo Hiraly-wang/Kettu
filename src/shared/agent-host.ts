@@ -6065,7 +6065,8 @@ export interface SessionListDelta {
 }
 
 /** One that has a session in front: the host's own windows as one, or a paired device. */
-export type SessionViewer = { kind: 'host' } | { kind: 'device'; id: string; name: string }
+export type SessionViewer =
+  { kind: 'host' } | { kind: 'device'; id: string; name: string; deviceKind?: string }
 
 export type HostEvent =
   | { type: 'session.patches'; batch: PatchBatch }

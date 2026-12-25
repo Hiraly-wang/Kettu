@@ -26,6 +26,7 @@ import {
   QuoteDownIcon,
   Redo02Icon,
   SourceCodeIcon,
+  SparklesIcon,
   TableIcon,
   TextBoldIcon,
   TextFontIcon,
@@ -72,7 +73,12 @@ import { formatShortcut } from '@renderer/lib/platform'
 import { DOC_SIZES, setDocSize, useDocSize } from '@renderer/stores/artifact-doc-size'
 import { closeViewer, openViewer, useViewerStore } from '@renderer/stores/viewer'
 import { ArtifactIframe } from './artifact-iframe'
-import { useFollowScroll, type AgentFollow } from './agent-follow-model'
+import {
+  useFollowControl,
+  useFollowScroll,
+  useFrameFollowStop,
+  type AgentFollow,
+} from './agent-follow-model'
 import { dropUnsaved, useArtifactUnsavedStore } from '@renderer/stores/artifact-unsaved'
 import {
   saveArtifactScroll,
@@ -206,8 +212,11 @@ export function DocumentSheet({
   onAsk,
   onOutline,
   focusThread,
+  followThread = null,
   writing = null,
+  writerMarks = null,
   follow = null,
+  onHeldAttempt,
   byline,
   onComments,
   onTyped,
@@ -240,10 +249,16 @@ export function DocumentSheet({
   onOutline: (outline: DocOutline | null) => void
   /** A thread chosen in the comments card, to open under its block and scroll to. */
   focusThread: { thread: string; seq: number } | null
+  /** Active comment thread offset to bring into view while following without opening it. */
+  followThread?: { at: number; key: string } | null
   /** An agent writing it: the section it holds, the tag's words and its cursor. */
   writing?: DocWriting | null
+  /** Section slug -> agent mark badge for the contents outline. */
+  writerMarks?: ReadonlyMap<string, ReactNode> | null
   /** The agent writing it, for Follow. */
   follow?: AgentFollow | null
+  /** Fired when the user tries to edit inside a section held by an agent's turn. */
+  onHeldAttempt?: () => void
   /** The line under the title. */
   byline: string[]
   /** Opens or closes the comments card. */
@@ -343,7 +358,9 @@ export function DocumentSheet({
   const origin = url.slice(0, -1)
   const [src] = useState(() => `${framePageUrl(url, shown)}?theme=${dark ? 'dark' : 'light'}`)
   const link = useMemo(() => new FrameLink(origin, () => {}), [origin])
+  const followControl = useFollowControl()
   useModeKeys(link)
+  useFrameFollowStop(link)
   const [prevReloads, setPrevReloads] = useState(reloads)
   if (reloads !== prevReloads) {
     setPrevReloads(reloads)
@@ -475,9 +492,10 @@ export function DocumentSheet({
     for (const passage of passages) offsets.add(passage.from)
     if (draft) offsets.add(draft.at)
     if (typeof seek === 'number') offsets.add(seek)
+    if (followThread) offsets.add(followThread.at)
     for (const paragraph of screenParagraphs) offsets.add(paragraph.from)
     return [...offsets].slice(0, DOC_TRACKED)
-  }, [pins, passages, draft, seek, screenParagraphs])
+  }, [pins, passages, draft, seek, followThread, screenParagraphs])
 
   const marksFrom = walk?.from ?? 0
   const sectionVersions = useMemo(
@@ -748,21 +766,45 @@ export function DocumentSheet({
           const answer = (ok: boolean) =>
             link.post({ v: RUNTIME_VERSION, kind: 'select-doc-copied', id: doc.id, ok })
           void copyOrTell(doc.text).then(answer)
+          return
         }
+        case 'held':
+          onHeldAttempt?.()
+          return
+        case 'moved':
+          if (followControl.following) followControl.stop()
+          return
       }
     }
   })
   const escape = useRef<() => boolean>(() => false)
+  const followStopRef = useRef(followControl)
+  useLayoutEffect(() => {
+    followStopRef.current = followControl
+  })
   useEffect(() => {
     link.open()
     link.docs((doc) => onReport.current(doc))
     link.keys((key) => {
       if (key !== 'Escape') return
       if (useViewerStore.getState().request !== null) closeViewer()
-      else escape.current()
+      else if (!escape.current() && followStopRef.current.following) followStopRef.current.stop()
     })
     return () => link.dispose()
   }, [link])
+
+  // Bring a followed comment thread's block into view without opening the thread or altering mode.
+  const followThreadRevealed = useRef('')
+  useEffect(() => {
+    if (!followThread || followThread.key === followThreadRevealed.current) return
+    const sc = scroller.current
+    const found = layout?.places.find((p) => p.at === followThread.at)
+    if (!sc || !found) return
+    followThreadRevealed.current = followThread.key
+    const targetTop = Math.max(0, found.y - LAND)
+    lastProgrammaticTopRef.current = targetTop
+    sc.scrollTo({ top: targetTop, behavior: reduce ? 'instant' : 'smooth' })
+  }, [followThread, layout, reduce])
 
   const outline = useMemo(() => layout?.headings ?? [], [layout])
   const headingCount = outline.length
@@ -1517,7 +1559,7 @@ export function DocumentSheet({
             openPins.map((thread) => thread.anchor.offset!),
           )}
           onPick={goTo}
-          writing={latest ? writing?.section : null}
+          writing={latest ? writerMarks : null}
         />
       )}
       <DocTools
@@ -1871,9 +1913,7 @@ function SelectionBar({
           aria-label={t('sheet.ask', { agent: agent.name })}
           onClick={onAsk}
         >
-          <span className="aps-ask__mark" aria-hidden>
-            {agent.mark}
-          </span>
+          <Icon icon={SparklesIcon} size={16} />
           {compact ? t('doc.ask') : t('sheet.ask', { agent: agent.name })}
         </button>
       )}

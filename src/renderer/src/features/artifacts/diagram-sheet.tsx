@@ -13,7 +13,8 @@ import { viewerCard } from '@renderer/lib/motion'
 import { setViewerState, type ViewerMode } from '@renderer/stores/artifact-viewer'
 import { PageStage, type AreaDrag } from '@renderer/viewers/diagram/page-stage'
 import { useDiagramCamera, type Insets } from '@renderer/viewers/diagram/use-camera'
-import { useFollowScroll, type AgentFollow } from './agent-follow-model'
+import { useFollowControl, useFollowScroll, type AgentFollow } from './agent-follow-model'
+import { WriterBadge } from './row-marks'
 import type { Camera } from './camera'
 import { slideClear } from './card-room'
 import type { PlaceAsk, SheetWalk } from './change-walk'
@@ -68,6 +69,7 @@ export function DiagramSheet({
   asked,
   onAsked,
   focusThread,
+  followThread = null,
   follow = null,
 }: {
   id: string
@@ -85,6 +87,7 @@ export function DiagramSheet({
   asked: Pick<PlaceAsk, 'seq' | 'page' | 'node' | 'start' | 'flash'> | null
   onAsked: (seq: number) => void
   focusThread: { thread: string; seq: number } | null
+  followThread?: { page: string; ids: readonly string[]; key: string } | null
   follow?: AgentFollow | null
 }) {
   const { t } = useTranslation('artifacts')
@@ -104,12 +107,14 @@ export function DiagramSheet({
   )
   const [stage, setStage] = useState<HTMLElement | null>(null)
   const insets: Insets = { top: 0, bottom: DOCK_ROOM, left: cards.left, right: cards.right }
+  const followControl = useFollowControl()
   const followScroll = useFollowScroll(follow)
   const cancelWalkHome = surface.cancelWalkHome
   const onUserMove = useCallback(() => {
     cancelWalkHome()
     followScroll.moved()
-  }, [cancelWalkHome, followScroll])
+    if (followControl.following) followControl.stop()
+  }, [cancelWalkHome, followScroll, followControl])
   const view = useDiagramCamera(stage, page.id, drawing.bounds, insets, onUserMove, shell.open)
   const { camera, size, show } = view
   const setPage = useCallback((next: string) => setViewerState(id, { page: next }), [id])
@@ -319,9 +324,9 @@ export function DiagramSheet({
     pin(drawing.nodes.filter(({ node }) => touch(node, marked)).map(({ node }) => node.id))
   }
 
-  // Esc lets go of the comment being written, the thread open and the node chosen, in that order,
-  // before the viewer's own.
-  const holding = !!draft || !!openThread || !!chosen || !!spot
+  // Esc lets go of the comment being written, the thread open, active follow, and the node chosen,
+  // in that order, before the viewer's own.
+  const holding = !!draft || !!openThread || followControl.following || !!chosen || !!spot
   useEffect(() => {
     if (!holding) return
     const onKey = (event: KeyboardEvent) => {
@@ -330,6 +335,7 @@ export function DiagramSheet({
       event.stopPropagation()
       if (draft) setDraft(null)
       else if (openThread) setOpenThread(null)
+      else if (followControl.following) followControl.stop()
       else {
         setChosen(null)
         setDraft(null)
@@ -339,7 +345,7 @@ export function DiagramSheet({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [holding, draft, openThread, landingSeq])
+  }, [holding, draft, openThread, followControl, landingSeq])
 
   // Follow: the node the agent writes, boxed with its flag, or told of when it is out of sight.
   const place = follow?.writing.place
@@ -376,6 +382,14 @@ export function DiagramSheet({
   useEffect(() => {
     if (revealSeq) revealNow.current()
   }, [revealSeq])
+  const followThreadSeen = useRef('')
+  useEffect(() => {
+    if (!followThread || followThread.key === followThreadSeen.current) return
+    followThreadSeen.current = followThread.key
+    const all = followThread.ids.flatMap((each) => boxOf(followThread.page, each) ?? [])
+    markRevealed()
+    goTo(followThread.page, all.length > 0 ? boundsOf(all) : null, null, false)
+  }, [followThread, boxOf, markRevealed])
 
   // What the contents card says of each node.
   const changed = useMemo(
@@ -676,7 +690,16 @@ export function DiagramSheet({
           comments={commented}
           writing={
             follow?.writing.live && writesPage && writesNode
-              ? { key: nodeKey(writesPage, writesNode), mark: follow.mark }
+              ? {
+                  key: nodeKey(writesPage, writesNode),
+                  mark: (
+                    <WriterBadge
+                      agentId={follow.agentId}
+                      hostId={follow.hostId}
+                      name={follow.name}
+                    />
+                  ),
+                }
               : null
           }
           onPage={(next) => {

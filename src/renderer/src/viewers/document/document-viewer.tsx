@@ -39,6 +39,7 @@ import {
   type DocReport,
   type DocSaveState,
 } from '@shared/artifact-runtime/document-sheet'
+import { attachFollowTracker } from '@shared/artifact-runtime/follow-track'
 import type { ViewerConfig, ViewerView } from '@shared/artifact-types'
 import { Empty, EmptyDescription, EmptyHeader } from '@renderer/components/ui/empty'
 import { Skeleton } from '@renderer/components/ui/skeleton'
@@ -430,7 +431,11 @@ export function DocumentViewer({ config, view }: { config: ViewerConfig; view: V
         placeholder: ({ node }) =>
           node.type.name === 'paragraph' ? t('document.placeholder') : '',
       }),
-      DocMarks,
+      DocMarks.configure({
+        onHeld: () => {
+          if (live.driven) report({ t: 'held' })
+        },
+      }),
       codeHighlight(highlight),
       codeBlockHeads({
         label: t('document.code.copy'),
@@ -966,15 +971,17 @@ export function DocumentViewer({ config, view }: { config: ViewerConfig; view: V
             live: given.live,
           }
         : null
+      const agentId = writing.agent ?? given?.agent ?? null
+      const mark = agentId ? (into: HTMLElement) => drawMark(agentId, into) : null
       if (writing.section === null) {
-        held = { from: 0, to: offsets.length, tag: writing.tag, cursor }
+        held = { from: 0, to: offsets.length, tag: writing.tag, mark, cursor }
       } else {
         const section = sections.find((s) => s.slug === writing.section)
         if (section) {
           const from = indexAt(offsets, section.from)
           let to = offsets.findIndex((o) => o >= section.to)
           if (to < 0) to = offsets.length
-          if (from >= 0) held = { from, to, tag: writing.tag, cursor }
+          if (from >= 0) held = { from, to, tag: writing.tag, mark, cursor }
         }
       }
     }
@@ -1182,8 +1189,13 @@ export function DocumentViewer({ config, view }: { config: ViewerConfig; view: V
     document.addEventListener('mousedown', onDown)
     document.addEventListener('mouseup', onUp)
     document.addEventListener('dblclick', onUp)
+    const detachFollow = attachFollowTracker(
+      () => report({ t: 'moved' }),
+      () => true,
+    )
     return () => {
       cancelAnimationFrame(frame)
+      detachFollow()
       editor.off('transaction', changed)
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('mouseup', onUp)

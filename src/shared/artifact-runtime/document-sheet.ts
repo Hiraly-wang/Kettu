@@ -187,6 +187,10 @@ export type DocReport =
   | { t: 'diagram'; code: string }
   /** An embedded document image under `images/` the user asked to open larger. */
   | { t: 'image'; src: string; alt: string }
+  /** User attempted to edit text inside a section currently held by an agent's turn. */
+  | { t: 'held' }
+  /** User scrolled or dragged (>4px) inside the document viewer, stopping active follow. */
+  | { t: 'moved' }
 
 /**
  * An agent writing the document: the section it holds, by its slug, or null for all of it, the
@@ -196,6 +200,8 @@ export type DocReport =
 export interface DocWriting {
   section: string | null
   tag: string
+  /** Agent id for the section pill mark when no live cursor is drawn; absent from older windows. */
+  agent?: string
   cursor?: {
     agent: string
     name: string
@@ -605,6 +611,10 @@ export function parseDocReport(value: unknown): DocReport | null {
       if (alt === null) return null
       return { t: 'image', src: normalized, alt }
     }
+    case 'held':
+      return { t: 'held' }
+    case 'moved':
+      return { t: 'moved' }
     default:
       return null
   }
